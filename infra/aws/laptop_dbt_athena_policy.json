@@ -1,0 +1,59 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "RunAthenaInPrimaryWorkgroup",
+      "Effect": "Allow",
+      "Action": "athena:*",
+      "Resource": [
+        "arn:aws:athena:us-east-2:057704056757:workgroup/primary",
+        "arn:aws:athena:us-east-2:057704056757:datacatalog/AwsDataCatalog"
+      ]
+    },
+    {
+      "Sid": "ReadSilverAndGoldTables",
+      "Effect": "Allow",
+      "Action": "glue:Get*",
+      "Resource": [
+        "arn:aws:glue:us-east-2:057704056757:catalog",
+        "arn:aws:glue:us-east-2:057704056757:database/mortgage_*",
+        "arn:aws:glue:us-east-2:057704056757:table/mortgage_*/*"
+      ]
+    },
+    {
+      "Sid": "ChangeGoldTablesOnly",
+      "Effect": "Allow",
+      "Action": ["glue:*Table", "glue:*Partition*"],
+      "Resource": [
+        "arn:aws:glue:us-east-2:057704056757:catalog",
+        "arn:aws:glue:us-east-2:057704056757:database/mortgage_gold",
+        "arn:aws:glue:us-east-2:057704056757:table/mortgage_gold/*"
+      ]
+    },
+        {
+      "Sid": "WriteGoldFilesAndQueryResults",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": [
+        "arn:aws:s3:::conrad-mortgage-capstone-2026/gold/*",
+        "arn:aws:s3:::conrad-mortgage-capstone-2026/athena-results/*"
+      ]
+    },
+    {
+      "Sid": "FindAndListBucket",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketLocation",
+        "s3:ListBucket",
+        "s3:ListBucketMultipartUploads"
+      ],
+      "Resource": "arn:aws:s3:::conrad-mortgage-capstone-2026"
+    }
+  ]
+}
