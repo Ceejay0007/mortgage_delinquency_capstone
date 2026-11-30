@@ -1,0 +1,9 @@
+version: 2
+
+sources:
+  - name: silver
+    schema: mortgage_silver
+    tables:
+      - name: freddie_origination
+      - name: freddie_performance
+      - name: fred_observations
