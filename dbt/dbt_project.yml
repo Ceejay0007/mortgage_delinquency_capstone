@@ -1,0 +1,13 @@
+name: mortgage_capstone
+version: "1.0.0"
+profile: mortgage_capstone
+
+model-paths: ["models"]
+
+models:
+  mortgage_capstone:
+    staging:
+      +materialized: view
+    gold:
+      +materialized: table
+      +format: parquet

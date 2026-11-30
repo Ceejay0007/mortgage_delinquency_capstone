@@ -1,0 +1,1 @@
+SELECT * FROM {{ source('silver', 'freddie_performance') }}
