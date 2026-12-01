@@ -1,0 +1,22 @@
+version: 2
+
+models:
+  - name: dim_loan
+    columns:
+      - name: loan_id
+        data_tests: [unique, not_null]
+
+  - name: modeling_table
+    columns:
+      - name: loan_id
+        data_tests: [unique, not_null]
+
+      - name: is_delinquent
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+
+      - name: state_unemployment_rate
+        data_tests: [not_null]
