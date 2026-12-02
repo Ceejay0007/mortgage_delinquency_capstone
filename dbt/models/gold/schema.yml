@@ -6,17 +6,31 @@ models:
       - name: loan_id
         data_tests: [unique, not_null]
 
+  - name: dim_date
+    description: "Month calendar with the recession flag. For analysis only, not a model feature."
+
   - name: modeling_table
+    description: "One row per loan for modeling. loan features, state economy, target, and time window."
     columns:
       - name: loan_id
         data_tests: [unique, not_null]
-
+      - name: split
+        description: "Time window, the crisis_train, crisis_test, covid_train, covid_test, or unused."
+      - name: orig_dti
+        description: "Debt to income ratio (%). Null if not available."
+      - name: orig_ltv
+        description: "Loan to value ratio (%). 90 means a 10% down payment."
+      - name: orig_cltv
+        description: "Combined loan to value (%), including any second loan."
+      - name: rate_spread
+        description: "Loan rate minus the market mortgage rate."
+      - name: state_unemployment_rate
+        description: "State unemployment rate (%), month before origination."
+        data_tests: [not_null]
       - name: is_delinquent
+        description: "Target. 1 if seriously delinquent within 24 months of first payment."
         data_tests:
           - accepted_values:
               arguments:
                 values: [0, 1]
                 quote: false
-
-      - name: state_unemployment_rate
-        data_tests: [not_null]
