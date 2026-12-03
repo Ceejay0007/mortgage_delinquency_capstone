@@ -27,6 +27,9 @@ lightgbm>=4.3
 shap>=0.45
 mlflow>=2.12
 evidently>=0.4
+awswrangler>=3.9
+sqlalchemy>=2.0
+psycopg2-binary>=2.9
 
 # Analysis and visualization
 matplotlib>=3.8

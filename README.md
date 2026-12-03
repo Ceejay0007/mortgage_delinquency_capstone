@@ -187,6 +187,98 @@ Query in Athena: create the tables with `sql/athena/freddie_mac_silver_ddl.sql`,
 
 Result: 36 Parquet files (18 vintages, 2 tables), about 749 MB. Loan counts, performance row counts, null counts, and REO counts in Athena all match the profiling notebook.
 
+## Step 4) Gold (dbt on Athena) and PostgreSQL
+
+Gold turns the clean Silver tables into tables shaped for analysis and modeling. It is built with dbt, which keeps every transformation as a SQL file in the repo, runs them in dependency order, and tests the results. The SQL runs in Athena, so the 56 million monthly loan records never leave AWS. Only the finished modeling table (897,492 loans) is copied to PostgreSQL on my laptop for model training.
+
+![dbt lineage graph](docs/diagrams/dbt_lineage_graph.png)
+
+### Models
+
+Gold has three layers. Staging points at Silver, intermediate models do the heavy calculations once, and the gold models are the finished tables.
+
+| Model | Type | One row per | What it does |
+|---|---|---|---|
+| "stg_freddie_origination", "stg_freddie_performance", "stg_fred_observations" | View | Same as Silver | Thin views over the three Silver tables. The only models that read Silver directly |
+| "dim_date" | Table | Month (2000 to 2026) | Calendar with the official recession flag (FRED USREC). Supplies the month grid for the FRED model and supports analysis of recession months |
+| "int_fred_state_monthly" | View | State per month | Puts every FRED series on a monthly schedule (weekly mortgage rates averaged, quarterly house prices repeated for each month of the quarter) and gives each indicator its own column |
+| "dim_state_economy" | Table | State per month | Adds 12 month changes (unemployment change, house price change, inflation, GDP growth) by joining each month to the same state 12 months earlier |
+| "int_loan_target" | Table | Loan | Builds the 24-month target from 56 million performance rows, plus how and when each loan ended and whether it was ever in forbearance |
+| "dim_loan" | Table | Loan | Origination details plus the target, outcome, and two exclusion flags (territory loans, and defect removals before month 24) |
+| "modeling_table" | Table | Loan | The table the models train on. Joins each loan to its state economy and assigns its time window |
+
+### Key rules in the modeling table
+
+- Target: a loan is positive if, within 24 months of its first payment date, it is 90 or more days delinquent, acquired through foreclosure (REO), or ends in a foreclosure sale, short sale, or charge off.
+- Origination month:Freddie Mac does not provide the origination date, so it is estimated as the first payment date minus 2 months (a first payment is normally due on the first day of the second month after closing).
+- Economic features use the month before origination: economic data is published with a delay, so a lender only knew last month's figures. This avoids giving the model information it could not have had.
+- Exclusions:1,199 loans in Puerto Rico, Guam, and the US Virgin Islands (no FRED state data) and 1,314 loans removed for defects before month 24 (outcome unknown). 897,492 loans remain.
+- Time windows ("split"):
+
+| Window | Train | Test | Train rate | Test rate |
+|---|---|---|---|---|
+| Crisis | 2005 to 2006 (99,545 loans) | 2007 to 2009 (149,343 loans) | 1.49% | 3.18% |
+| COVID | 2013 to 2018 (299,486 loans) | 2019 to 2021 (149,656 loans) | 0.91% | 2.38% |
+
+  In both windows, delinquency in the test period is more than twice the training rate, which is the shift this project measures.
+- Missing values stay null: for example, debt to income is not available above 65% or for HARP loans. They are filled during modeling using the training window only, to avoid leakage.
+
+### Tests
+
+dbt tests run with every build and stop the pipeline if they fail:
+
+- "loan_id" is unique and not null in "dim_loan" and "modeling_table"
+- "is_delinquent" only takes the values 0 or 1
+- "state_unemployment_rate" is never null, so every loan found its economic data
+
+Column descriptions in "dbt/models/gold/schema.yml" act as the data dictionary. View them with "dbt docs generate" and "dbt docs serve".
+
+### Permissions
+
+The laptop user was given a separate, scoped policy ("infra/aws/laptop_dbt_athena_policy.json", applied with "grant_laptop_dbt_access.sh" in CloudShell). It can run Athena queries in the "primary' workgroup, read the Silver and Gold table definitions, and create tables only in "mortgage_gold" and not silver. Silver stays read only. The Gold database is created with the ddl script in "sql/athena/gold_database_ddl.sql".
+
+### Run it
+
+dbt reads its connection settings from "~/.dbt/profiles.yml", which lives outside the repo:
+
+```yaml
+mortgage_capstone:
+  target: dev
+  outputs:
+    dev:
+      type: athena
+      region_name: us-east-2
+      aws_profile_name: capstone
+      work_group: primary
+      database: awsdatacatalog
+      schema: mortgage_gold
+      s3_staging_dir: s3://<bucket>/athena-results/
+      s3_data_dir: s3://<bucket>/gold/
+      threads: 4
+```
+
+Then, from the "dbt/" folder,
+
+```bash
+dbt debug   # check the connection
+dbt build   # build all models and run all tests, in order
+```
+
+"dbt build" rebuilds the whole Gold layer (9 models and 6 tests) in under a minute.
+
+### Load into PostgreSQL
+
+The modeling table is copied into a local PostgreSQL database (Postgres.app) for model training 
+Run the script to load the table
+```bash
+python -m ingestion.load_modeling_table
+```
+
+The script reads "modeling_table" from Athena, replaces the table in PostgreSQL (so reruns never duplicate rows), and stops with an error if the row counts do not match.
+
+Result: 897,492 rows in "mortgage_capstone.modeling_table", matching Athena exactly. The data stays on the laptop and is never committed.
+
+
 ## Design decisions
 
 | Decision | Reason |
