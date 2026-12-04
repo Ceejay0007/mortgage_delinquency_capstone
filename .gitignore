@@ -29,6 +29,7 @@ venv/
 .ipynb_checkpoints/
 
 # MLflow (local tracking store and artifacts)
+mlflow.db
 mlruns/
 mlartifacts/
 
