@@ -52,3 +52,7 @@ Thumbs.db
 *.pbix
 *.hyper
 *.twbx
+
+#output 
+outputs/notebooks_html/
+outputs/datasets.zip
