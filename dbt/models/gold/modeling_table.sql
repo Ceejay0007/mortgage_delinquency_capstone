@@ -40,8 +40,12 @@ SELECT
     e.mortgage_rate_30y,
     l.orig_interest_rate - e.mortgage_rate_30y AS rate_spread,
     e.fed_funds_rate,
-    e.inflation_12m_pct,
+        e.inflation_12m_pct,
     e.real_gdp_growth_12m_pct,
+
+    -- Stress test features (state economy change over the 24 months after origination)
+    ROUND(post.state_unemployment_rate - e.state_unemployment_rate, 1)                AS post_unemployment_change_24m,
+    ROUND((post.state_house_price_index / e.state_house_price_index - 1) * 100, 2)    AS post_house_price_change_24m_pct,
 
     -- Target and analysis columns
     l.is_delinquent,
@@ -52,6 +56,11 @@ FROM {{ ref('dim_loan') }} l
 JOIN {{ ref('dim_state_economy') }} e
   ON e.state_code = l.property_state
  AND e.month_date = date_add('month', -1, l.origination_month)
+
+-- second join: the same state, 24 months after origination
+LEFT JOIN {{ ref('dim_state_economy') }} post
+  ON post.state_code = l.property_state
+ AND post.month_date = date_add('month', 24, l.origination_month)
 
 WHERE NOT l.is_territory
   AND NOT l.is_early_defect_exit

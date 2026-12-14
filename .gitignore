@@ -29,7 +29,7 @@ venv/
 .ipynb_checkpoints/
 
 # MLflow (local tracking store and artifacts)
-mlflow.db
+mlflow.db*
 mlruns/
 mlartifacts/
 
@@ -38,9 +38,9 @@ dbt/target/
 dbt/dbt_packages/
 dbt/logs/
 
-# Airflow (local Docker runtime files)
-airflow/logs/
-airflow/plugins/__pycache__/
+# Airflow
+airflow/*
+!airflow/dags/
 
 # Editors / OS
 .vscode/settings.json
@@ -52,3 +52,7 @@ Thumbs.db
 *.pbix
 *.hyper
 *.twbx
+
+#output 
+outputs/notebooks_html/
+outputs/datasets.zip
