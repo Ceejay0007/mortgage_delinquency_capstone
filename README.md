@@ -11,7 +11,9 @@ How well does a delinquency model trained in one economic period perform in anot
 
 Target: a loan is seriously delinquent if, within 24 months of its first payment date, it becomes 90 or more days delinquent, is acquired through foreclosure (REO), or ends in a foreclosure sale, short sale, or charge off. A fixed 24 month window gives every loan the same chance to become delinquent, so loans from different years can be compared fairly.
 
-Evaluation design: models are trained on earlier periods and tested on later ones (for example, trained on 2005–2006 loans and tested on 2007–2009 loans, and trained on 2013–2018 loans and tested on 2019–2021 loans). Each model is compared with and without economic indicators measured at origination. This tests real historical economic shifts rather than simulated scenarios.
+Evaluation design: models are trained on earlier periods and tested on later ones (for example, trained on 2005–2006 loans and tested on 2007-2009 loans, and trained on 2013–2018 loans and tested on 2019–2021 loans). Each model is compared with and without economic indicators measured at origination. This tests real historical economic shifts rather than simulated scenarios.
+
+A second experiment stress tests the models: if a model learns how the economy after origination affects delinquency, how does it respond to mild and severe downturns, and does it predict the real COVID-19 level when given the actual economy?
 
 ## Architecture
 
@@ -278,6 +280,78 @@ The script reads "modeling_table" from Athena, replaces the table in PostgreSQL 
 
 Result: 897,492 rows in "mortgage_capstone.modeling_table", matching Athena exactly. The data stays on the laptop and is never committed.
 
+## Step 5) Modeling and MLflow
+
+Notebooks "05_baseline_models.ipynb" (logistic regression) and "06_xgboost_models.ipynb" (XGBoost) train 8 models: 2 time windows, 2 algorithms, and 2 feature sets (loan features only, or loan plus economic features at origination). Missing values are filled with the training median and categories are one hot encoded, both learned from the training loans only. Every run is logged to MLflow with a local SQLite store.
+
+```bash
+mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5001
+```
+
+| Model | PR-AUC | ROC-AUC | Top 10% capture | Predicted rate | Actual rate |
+|---|---|---|---|---|---|
+| Logistic, crisis, loan only | 0.158 | 0.785 | 47.3% | 1.05% | 3.18% |
+| Logistic, crisis, with economy | 0.076 | 0.725 | 29.5% | 4.25% | 3.18% |
+| XGBoost, crisis, loan only | 0.179 | 0.846 | 48.9% | 1.21% | 3.18% |
+| XGBoost, crisis, with economy | 0.153 | 0.838 | 46.9% | 2.39% | 3.18% |
+| Logistic, COVID, loan only | 0.070 | 0.754 | 32.7% | 0.82% | 2.38% |
+| Logistic, COVID, with economy | 0.071 | 0.758 | 33.4% | 0.64% | 2.38% |
+| XGBoost, COVID, loan only | 0.068 | 0.747 | 31.9% | 0.88% | 2.38% |
+| XGBoost, COVID, with economy | 0.065 | 0.743 | 31.6% | 0.52% | 2.38% |
+
+Findings: all models rank loans better than chance, but the loan-only models predicted about one third of the delinquency that happened. Economic features at origination never improved ranking and made the crisis models worse. XGBoost helped in the crisis but not in COVID. 7 of 8 models underestimated delinquency.
+
+## Step 6) Scenario stress testing
+
+The first models only knew the economy at origination. Two new columns in "modeling_table" describe the economy after the loan was made: the change in state unemployment and the percentage change in state house prices over the 24 months after origination. They are built in dbt with a second join to "dim_state_economy". They use the future, so they are only used as scenario inputs, never in the origination models.
+
+Notebook "07_stress_testing.ipynb" trains logistic regression and XGBoost on loans made in 2005 to 2016 (598,035 loans, 1.38% delinquent), which include the 2008 crisis. Loans made in 2017 and 2018, and 202 loans originated after 2016, are left out because their 24-month windows reach into the test period. The models then score the 2019 to 2021 loans (149,656 loans, 2.38% delinquent) four times, changing only the two economy columns.
+
+| Model | Baseline (0, 0%) | Mild (+2 pts, -5%) | Severe (+5 pts, -20%) | Actual economy |
+|---|---|---|---|---|
+| Logistic regression | 0.93% | 1.58% | 4.22% | 0.47% |
+| XGBoost | 0.61% | 1.27% | 4.70% | 0.59% |
+
+Findings: both models raise their predictions as the economy gets worse, so they learned from the crisis how the economy drives delinquency. Given the real COVID economy, both predicted under 0.6% against an actual 2.38%. Over two years, unemployment fell and house prices rose 26%, so the economy looked safe, while COVID delinquency came from a short spike and forbearance. Credit score and the change in unemployment after origination are the two most important features in both models.
+
+## Step 7) Tableau dashboard
+
+The dashboard is built in Tableau Public from the aggregated CSVs only. No loan-level data is used.
+
+Link: https://public.tableau.com/views/mortgagedelinquencycapstone/Dashboard
+
+![Tableau dashboard](docs/diagrams/tableau_dashboard.png)
+
+It shows delinquency by vintage, a state map with a year filter, predicted against actual rates for the 8 models, and the stress test scenarios.
+
+## Step 8) Airflow orchestration
+
+Airflow 3.1 runs the whole pipeline from one DAG, "airflow/dags/mortgage_pipeline.py", scheduled monthly because FRED updates monthly. It runs in its own conda environment so it does not affect dbt or MLflow, and it calls the capstone environment's Python and dbt by full path.
+
+![Airflow DAG](docs/diagrams/airflow_dag.png)
+
+```
+ingest_fred    -> upload_fred_script    -> run_fred_glue    -+
+                                                             +-> dbt_run -> dbt_test -> load_postgres
+ingest_freddie -> upload_freddie_script -> run_freddie_glue -+
+```
+
+The two sources run in parallel, and dbt waits for both. The upload tasks copy the Glue scripts from Git to S3 before each run, so AWS always runs the committed version. "max_active_runs=1" stops two runs from overwriting the same tables at once. A full run took 9 minutes 56 seconds.
+
+Run it:
+
+```bash
+conda create -n airflow python=3.11 -y
+conda activate airflow
+pip install "apache-airflow[amazon]==3.1.4" --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.1.4/constraints-3.11.txt"
+export AIRFLOW_HOME="$PWD/airflow"
+export AIRFLOW__CORE__LOAD_EXAMPLES=False
+airflow standalone
+```
+
+Then open http://localhost:8080, turn on "mortgage_pipeline", and click Trigger.
+
+Lessons from the first runs: the laptop user needed a scoped policy to start and check the two Glue jobs (glue:StartJobRun, GetJobRun, GetJobRuns, GetJob), and the Glue role needed permission to write Spark's silver_$folder$ marker file next to the silver/ folder.
 
 ## Design decisions
 
@@ -298,7 +372,7 @@ Result: 897,492 rows in "mortgage_capstone.modeling_table", matching Athena exac
 | Silver partitioned by vintage | Queries for a training window only read the years they need, which lowers Athena cost |
 | Dynamic partition overwrite | Rerunning one vintage replaces only that vintage, so reruns are safe |
 | Athena tables defined in versioned DDL, not a crawler | Column types are chosen on purpose, reviewed in Git, and reproducible |
-| One run script for all Glue jobs | `run_glue_job.sh` takes the job name, so there is less duplication and Airflow can call one script |
+| One run script for all Glue jobs | "run_glue_job.sh" takes the job name, so there is less duplication and Airflow can call one script |
 | Least privilege access | The Glue role can read Bronze but not change it; the laptop user cannot change permissions |
 | Infrastructure as code | Roles and jobs are created from versioned scripts instead of console clicks |
 | Gold built in Athena, not PostgreSQL | Joining 56 million rows is faster and cheaper in Athena. PostgreSQL receives only the finished modeling table |
